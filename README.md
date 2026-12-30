@@ -4,6 +4,8 @@
 
 A curling game mode for [Puck](https://store.steampowered.com/app/2994020/Puck/): four sheets of curling ice in the hangar instead of the rink, granite stones instead of pucks, and brooms instead of sticks.
 
+It's on the Workshop as [Curling](https://steamcommunity.com/sharedfiles/filedetails/?id=3866280922), for game build B1692.
+
 ## Playing
 
 Server and players need the mod. Set `"gameMode": "curling"` in the server's `server_config.json`, or type `/mode curling` while it runs. In any other mode the mod only adds `/mode`.
