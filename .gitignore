@@ -1,0 +1,21 @@
+bin/
+obj/
+.vs/
+.vscode/
+*.user
+
+# tools/arena: the pictures and recordings it starts from (its README says where to get them), and what comes out
+tools/arena/sources/
+tools/arena/out/
+tools/arena/bake.log
+tools/arena/unity.log
+tools/arena/sounds/sources/
+tools/arena/sounds/out/
+tools/arena/unity/Build/
+tools/arena/unity/Library/
+tools/arena/unity/Logs/
+tools/arena/unity/Temp/
+tools/arena/unity/UserSettings/
+tools/arena/unity/Assets/Curling/Made*
+tools/arena/unity/Assets/Curling/Sounds*
+tools/arena/unity/Assets/Curling/Textures*
