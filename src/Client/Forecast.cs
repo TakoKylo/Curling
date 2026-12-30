@@ -11,9 +11,11 @@ namespace Curling
     /// </summary>
     internal static class Forecast
     {
-        /// <summary>Seconds between two of them. They take turns: the stone left alone, then swept.</summary>
+        /// <summary>Seconds between two of them. They take turns, the stone left alone and swept, except at first.</summary>
         private const float Every = 0.04f;
         private const double Dt = 0.04, Apart = 0.45;
+        /// <summary>Metres of the way that are drawn, and as many again that are not.</summary>
+        private const float Dash = 0.5f;
         private const int MostSteps = 1200;
 
         /// <summary>The speed at the hog line that gets a stone nobody sweeps to the tee.</summary>
@@ -25,6 +27,7 @@ namespace Curling
         private static bool swept;
         private static StoneView of;
         private static DeliveryStage? stage;
+        private static double turns;        // the handle's, while it was still in hand
 
         public static bool IsOn { get; private set; }
 
@@ -40,6 +43,44 @@ namespace Curling
 
         /// <summary>How fast it will be, or was, at the hog line of the end it is thrown from.</summary>
         public static double AtHogLine { get; private set; }
+
+        /// <summary>Which way it slides at this moment.</summary>
+        public static Vector3 Heading { get; private set; }
+
+        /// <summary>
+        /// Every other piece of the way, for the ice and for the card. They lie still while the stone goes over them,
+        /// so they are counted from its end. It starts where the stone was when it was worked out, and what is behind
+        /// the stone by now is left out.
+        /// </summary>
+        public static IEnumerable<(Vector3 From, Vector3 To)> Dashes()
+        {
+            var stone = Turn.Stone.Position;
+            float gone = 0f;
+            bool there = false;
+            for (int i = way.Count - 1; i > 0 && !there; i--)
+            {
+                Vector3 a = way[i], b = way[i - 1];
+                float length = (b - a).magnitude;
+                if (length < 0.001f) continue;
+                float toStone = Vector3.Dot(stone - a, (b - a) / length);
+                if (toStone < length)
+                {
+                    there = true;
+                    if (toStone <= 0f) break;
+                    b = Vector3.Lerp(a, b, toStone / length);
+                    length = toStone;
+                }
+                for (float at = 0f; at < length;)
+                {
+                    float into = (gone + at) % (2f * Dash);
+                    bool drawn = into < Dash;
+                    float until = Mathf.Min(length, at + (drawn ? Dash : 2f * Dash) - into + 0.0001f);
+                    if (drawn) yield return (Vector3.Lerp(a, b, at / length), Vector3.Lerp(a, b, until / length));
+                    at = until;
+                }
+                gone += length;
+            }
+        }
 
         public static void Clear()
         {
@@ -57,30 +98,33 @@ namespace Curling
             }
             var now = Turn.Throw?.Stage;
             bool fresh = of != Turn.Stone || stage != now;
+            if (of != Turn.Stone) turns = 0;
             of = Turn.Stone;
             stage = now;
             if (!fresh && Time.time < next) return;
             next = Time.time + Every;
-            if (fresh) swept = true;
             swept = !swept;
-            var disc = Now();
-            if (!swept)
-            {
-                AtHogLine = SpeedAtHogLine(disc);
-                making.Clear();
-                Hits = Play(disc, making);
-                way.Clear();
-                way.AddRange(making);
-                End = At(disc);
-                if (fresh) SweptEnd = End;
-                IsOn = true;
-            }
-            else
-            {
-                disc.Swept = 1;
-                Play(disc, null);
-                SweptEnd = At(disc);
-            }
+            if (fresh || !swept) LeaveAlone(Now());
+            if (fresh || swept) Sweep(Now());
+            IsOn = true;
+        }
+
+        private static void LeaveAlone(Disc disc)
+        {
+            Heading = new Vector3((float)disc.SpeedX, 0f, (float)disc.SpeedZ).normalized;
+            AtHogLine = SpeedAtHogLine(disc);
+            making.Clear();
+            Hits = Play(disc, making);
+            way.Clear();
+            way.AddRange(making);
+            End = At(disc);
+        }
+
+        private static void Sweep(Disc disc)
+        {
+            disc.Swept = 1;
+            Play(disc, null);
+            SweptEnd = At(disc);
         }
 
         private static Vector3 At(Disc disc) => new Vector3((float)disc.X, 0f, (float)disc.Z);
@@ -91,13 +135,11 @@ namespace Curling
             var delivery = Turn.Throw;
             if (delivery is ThrowInfo t && t.Stage == DeliveryStage.InHack)
                 return ShotFinder.Launch(new Shot { Speed = Draw, Aim = Turn.Aim, Handle = t.Handle }, t.Sheet, t.From);
-            var stone = Turn.Stone;
-            var moves = stone.Velocity;
-            return new Disc
-            {
-                X = stone.Position.x, Z = stone.Position.z, SpeedX = moves.x, SpeedZ = moves.z,
-                Spin = delivery is ThrowInfo held ? held.Handle * Delivery.HandleSpin : stone.Spin,
-            };
+            var disc = Turn.Stone.Moves().ToDisc();
+            if (delivery is ThrowInfo held) disc.Spin = turns = held.Handle * Delivery.HandleSpin;
+            // The news that it was let go can be here before the first of its turning is.
+            else if (disc.Spin == 0) disc.Spin = turns;
+            return disc;
         }
 
         /// <summary>Lets it run until it stops, leaves the ice or hits something.</summary>

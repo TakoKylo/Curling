@@ -10,7 +10,6 @@ namespace Curling
     {
         /// <summary>Above the ice by so little that nobody sees it.</summary>
         private const float Height = 0.004f;
-        private const float Dash = 0.5f;
         /// <summary>The same as on the server: a broom helps this far ahead of a stone, and this far beside its way.</summary>
         private const float SweepAhead = 2.1f, SweepBeside = 0.755f;
         /// <summary>How close to a stone you are when the ice to sweep is shown.</summary>
@@ -108,7 +107,7 @@ namespace Curling
                     way.Line(OnIce(Turn.Stone.Position), OnIce(target), 0.035f, Clear(color, 0.22f * seen));
                     if (Turn.IsMine) way.Post(OnIce(target) + Vector3.forward * (now.From * 0.05f), 2.3f, 0.07f, Clear(color, 0.55f * seen));
                 }
-                Dashes(color);
+                foreach (var (from, to) in Forecast.Dashes()) way.Line(OnIce(from), OnIce(to), 0.06f, Clear(color, 0.5f * seen));
                 var ghost = OnIce(end);
                 way.Disc(ghost, Plan.StoneRadius, Clear(color, 0.16f * seen));
                 way.Ring(ghost, Plan.StoneRadius, 0.05f, Clear(color, 0.75f * seen));
@@ -120,28 +119,6 @@ namespace Curling
                 }
             }
             way.End();
-        }
-
-        /// <summary>Every other piece of the way. They lie still on the ice while the stone goes over them, so they are counted from its end.</summary>
-        private static void Dashes(Color color)
-        {
-            var points = Forecast.Way;
-            float gone = 0f;
-            for (int i = points.Count - 1; i > 0; i--)
-            {
-                Vector3 a = points[i], b = points[i - 1];
-                float length = (b - a).magnitude;
-                if (length < 0.001f) continue;
-                for (float at = 0f; at < length;)
-                {
-                    float into = (gone + at) % (2f * Dash);
-                    bool drawn = into < Dash;
-                    float until = Mathf.Min(length, at + (drawn ? Dash : 2f * Dash) - into + 0.0001f);
-                    if (drawn) way.Line(OnIce(Vector3.Lerp(a, b, at / length)), OnIce(Vector3.Lerp(a, b, until / length)), 0.06f, Clear(color, 0.5f * seen));
-                    at = until;
-                }
-                gone += length;
-            }
         }
 
         // ---- where to sweep ----
@@ -156,11 +133,9 @@ namespace Curling
             if (near > 0f && Turn.Runs)
             {
                 effort = Mathf.Lerp(effort, Wire.SweptOf(Turn.Stone.Info.Id), 1f - Mathf.Exp(-Time.deltaTime * 10f));
-                var ahead = Turn.Stone.Velocity;
-                ahead.y = 0f;
-                if (ahead.sqrMagnitude > 0.01f)
+                var ahead = Forecast.Heading;
+                if (ahead != Vector3.zero)
                 {
-                    ahead.Normalize();
                     var from = OnIce(Turn.Stone.Position) + ahead * (Plan.StoneRadius + 0.05f);
                     zone.Patch(from, from + ahead * (SweepAhead - Plan.StoneRadius), 2f * SweepBeside, Clear(Zone.linear, (0.18f + 0.4f * effort) * near));
                 }

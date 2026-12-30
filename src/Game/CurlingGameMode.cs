@@ -284,6 +284,7 @@ namespace Curling
             stones.Step(deltaTime);
             foreach (var stone in stones.All) WatchLines(stone);
             TellSwept();
+            TellMotions();
             if (GameManager.Phase == GamePhase.Play) TickMatch();
             else if (GameManager.Phase == GamePhase.Warmup || GameManager.Phase == GamePhase.PreGame) TickPractice();
             jumped.Clear();
@@ -304,6 +305,29 @@ namespace Curling
             toldSwept = Time.time;
             foreach (var stone in stones.All)
                 if (stone.Disc.Swept > 0.01) Wire.PublishSwept(stone.Id, (float)stone.Disc.Swept);
+        }
+
+        private readonly List<(ulong Stone, Motion Motion)> moving = new List<(ulong, Motion)>();
+        private float toldMotions;
+
+        /// <summary>
+        /// Players see where a stone goes, worked out from how it moves. What the game sends of that is too rough for
+        /// it. A stone in somebody's hand is said to move as if they let go now.
+        /// </summary>
+        private void TellMotions()
+        {
+            if (Time.time < toldMotions + 0.035f) return;
+            toldMotions = Time.time;
+            moving.Clear();
+            foreach (var stone in stones.All)
+            {
+                if (!stone.Puck || !stone.Disc.IsMoving || stone.Disc.Out) continue;
+                var disc = stone.Disc;
+                double spin = disc.Spin;
+                if (disc.Held && deliveries.FirstOrDefault(d => d.Stone == stone) is Delivery held) spin = held.Handle * Delivery.HandleSpin;
+                moving.Add((stone.Id, new Motion { X = disc.X, Z = disc.Z, SpeedX = disc.SpeedX, SpeedZ = disc.SpeedZ, Spin = spin }));
+            }
+            if (moving.Count > 0) Wire.PublishMotions(moving);
         }
 
         private void StepDeliveries(float deltaTime)

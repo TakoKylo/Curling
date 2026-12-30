@@ -13,8 +13,14 @@ namespace Curling
     {
         private const string PuckMesh = "puck", OtherBall = "BallMesh";
 
+        /// <summary>How far to look back for how fast it is, in seconds: while it is on its way, and in somebody's hand.</summary>
+        private const double LooksBack = 0.3, LooksBackInHand = 0.12;
+
         private static readonly AccessTools.FieldRef<Puck, PuckElevationIndicator> Marker = AccessTools.FieldRefAccess<Puck, PuckElevationIndicator>("verticalityIndicator");
+        private static readonly AccessTools.FieldRef<SynchronizedObject, SynchronizedObjectInterpolator> Received = AccessTools.FieldRefAccess<SynchronizedObject, SynchronizedObjectInterpolator>("clientInterpolator");
+        private static readonly AccessTools.FieldRef<SynchronizedObjectInterpolator, SynchronizedObjectSampleRing> Samples = AccessTools.FieldRefAccess<SynchronizedObjectInterpolator, SynchronizedObjectSampleRing>("samples");
         private static readonly List<StoneView> all = new List<StoneView>();
+        private static readonly List<(double Time, Motion At)> track = new List<(double, Motion)>();
 
         private readonly List<AudioSource> silenced = new List<AudioSource>();
         private readonly List<Renderer> marks = new List<Renderer>();
@@ -32,12 +38,39 @@ namespace Curling
         /// <summary>Where it stands on the ice.</summary>
         public Vector3 Position { get; private set; }
 
-        /// <summary>How the server says it moves where it is seen now, and how fast it turns, clockwise from above.</summary>
-        public Vector3 Velocity => !Puck || !Puck.SynchronizedObject ? Vector3.zero : Puck.IsServer ? Puck.SynchronizedObject.GetPose().LinearVelocity : Puck.SynchronizedObject.PredictedLinearVelocity;
-        public float Spin => !Puck || !Puck.SynchronizedObject ? 0f : (Puck.IsServer ? Puck.SynchronizedObject.GetPose().AngularVelocity : Puck.SynchronizedObject.PredictedAngularVelocity).y;
-
         /// <summary>How fast it is seen to move.</summary>
         public float Speed => moving;
+
+        /// <summary>
+        /// Where the server has it and how it moves there, which is what a forecast starts from. The speed the game
+        /// shows it with is no good for that: it goes down until the next packet comes, and between two of them it is
+        /// made from places that are rounded. Nobody sees that on the ice, but a forecast from it jumps all over the sheet.
+        /// </summary>
+        public Motion Moves()
+        {
+            var body = Puck ? Puck.SynchronizedObject : null;
+            if (!body) return default;
+            if (Puck.IsServer)
+            {
+                var pose = body.GetPose();
+                return MotionOf(pose.Position, pose.LinearVelocity, pose.AngularVelocity);
+            }
+            if (Wire.TryGetMotion(Info.Id, out var said)) return said;
+
+            // A server that doesn't say it, or a stone that lies still.
+            var samples = Samples(Received(body));
+            if (samples.Count == 0) return MotionOf(transform.position, Vector3.zero, Vector3.zero);
+            double back = Scoring.IsHeld(Info.Id) ? LooksBackInHand : LooksBack, newest = samples.Newest.ServerTime;
+            track.Clear();
+            for (int i = 0; i < samples.Count; i++)
+            {
+                var sample = samples[i];
+                if (newest - sample.ServerTime <= back) track.Add((sample.ServerTime, MotionOf(sample.Position, sample.LinearVelocity, sample.AngularVelocity)));
+            }
+            return Track.Now(track, back, Wire.SweptOf(Info.Id));
+        }
+
+        private static Motion MotionOf(Vector3 at, Vector3 moves, Vector3 turns) => new Motion { X = at.x, Z = at.z, SpeedX = moves.x, SpeedZ = moves.z, Spin = turns.y };
 
         public static StoneView Of(ulong id) => id == 0 ? null : all.Find(s => s.Info.Id == id);
 

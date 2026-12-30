@@ -126,11 +126,16 @@ namespace Curling
         private const string StateMessage = "Curling.State";
         private const string EventMessage = "Curling.Event";
         private const string SweptMessage = "Curling.Swept";
+        /// <summary>Since 1.0.1. Who doesn't know it doesn't miss anything else, so it is no reason for another version.</summary>
+        private const string MotionMessage = "Curling.Motion";
         private const byte Version = 1;
         private const int MaxEnds = 40, MaxStones = 96, MaxThrows = 16;
+        /// <summary>Stones in one packet.</summary>
+        private const int MaxMotions = 32;
 
         private static readonly HashSet<ulong> Listeners = new HashSet<ulong>();
         private static readonly Dictionary<ulong, (float Share, float Until)> swept = new Dictionary<ulong, (float, float)>();
+        private static readonly Dictionary<ulong, (Motion Motion, float Until)> motions = new Dictionary<ulong, (Motion, float)>();
         private static CustomMessagingManager registeredWith;
         private static bool saidHello;
 
@@ -171,6 +176,7 @@ namespace Curling
                 registeredWith.RegisterNamedMessageHandler(StateMessage, OnState);
                 registeredWith.RegisterNamedMessageHandler(EventMessage, OnEvent);
                 registeredWith.RegisterNamedMessageHandler(SweptMessage, OnSwept);
+                registeredWith.RegisterNamedMessageHandler(MotionMessage, OnMotions);
             }
         }
 
@@ -185,7 +191,7 @@ namespace Curling
         public static void Shutdown()
         {
             if (registeredWith != null && Net && Net.CustomMessagingManager == registeredWith)
-                foreach (var name in new[] { HelloMessage, StateMessage, EventMessage, SweptMessage })
+                foreach (var name in new[] { HelloMessage, StateMessage, EventMessage, SweptMessage, MotionMessage })
                     registeredWith.UnregisterNamedMessageHandler(name);
             Reset();
             StateChanged = null;
@@ -198,6 +204,7 @@ namespace Curling
             saidHello = false;
             Listeners.Clear();
             swept.Clear();
+            motions.Clear();
             // On a server the running mode owns the state, and may have set it before the first tick.
             if (!Net || !Net.IsServer) Apply(new SharedState());
         }
@@ -205,6 +212,8 @@ namespace Curling
         private static void Apply(SharedState state)
         {
             State = state;
+            foreach (var gone in motions.Keys.Where(id => !state.TryGetStone(id, out _)).ToList()) motions.Remove(gone);
+            foreach (var gone in swept.Keys.Where(id => !state.TryGetStone(id, out _)).ToList()) swept.Remove(gone);
             StateChanged?.Invoke();
         }
 
@@ -248,6 +257,41 @@ namespace Curling
 
         /// <summary>How well a stone is being swept now, 0 to 1.</summary>
         public static float SweptOf(ulong stone) => swept.TryGetValue(stone, out var now) && Time.unscaledTime < now.Until ? now.Share : 0f;
+
+        /// <summary>
+        /// Where stones are and how they move, exactly, for a forecast of where they go. Said again and again, and it
+        /// doesn't matter if one gets lost.
+        /// </summary>
+        public static void PublishMotions(IReadOnlyList<(ulong Stone, Motion Motion)> moving)
+        {
+            var clients = Reachable();
+            if (clients.Count == 0) return;
+            for (int first = 0; first < moving.Count; first += MaxMotions)
+            {
+                int count = Mathf.Min(MaxMotions, moving.Count - first);
+                using var writer = new FastBufferWriter(1 + count * 28, Allocator.Temp);
+                writer.WriteValueSafe((byte)count);
+                for (int i = first; i < first + count; i++)
+                {
+                    var (stone, motion) = moving[i];
+                    writer.WriteValueSafe(stone);
+                    writer.WriteValueSafe((float)motion.X);
+                    writer.WriteValueSafe((float)motion.Z);
+                    writer.WriteValueSafe((float)motion.SpeedX);
+                    writer.WriteValueSafe((float)motion.SpeedZ);
+                    writer.WriteValueSafe((float)motion.Spin);
+                }
+                registeredWith.SendNamedMessage(MotionMessage, clients, writer, NetworkDelivery.UnreliableSequenced);
+            }
+        }
+
+        /// <summary>What the server said last about how a stone moves, unless that is some time ago or never was.</summary>
+        public static bool TryGetMotion(ulong stone, out Motion motion)
+        {
+            bool has = motions.TryGetValue(stone, out var said) && Time.unscaledTime < said.Until;
+            motion = has ? said.Motion : default;
+            return has;
+        }
 
         /// <summary>Connected clients that don't have the mod.</summary>
         public static ulong[] WithoutMod() => Net && Net.IsServer
@@ -377,6 +421,21 @@ namespace Curling
             reader.ReadValueSafe(out ulong stone);
             reader.ReadValueSafe(out byte share);
             Sweep(stone, share / 100f);
+        }
+
+        private static void OnMotions(ulong sender, FastBufferReader reader)
+        {
+            reader.ReadValueSafe(out byte count);
+            for (int i = 0; i < count; i++)
+            {
+                reader.ReadValueSafe(out ulong stone);
+                reader.ReadValueSafe(out float x);
+                reader.ReadValueSafe(out float z);
+                reader.ReadValueSafe(out float speedX);
+                reader.ReadValueSafe(out float speedZ);
+                reader.ReadValueSafe(out float spin);
+                motions[stone] = (new Motion { X = x, Z = z, SpeedX = speedX, SpeedZ = speedZ, Spin = spin }, Time.unscaledTime + 0.4f);
+            }
         }
 
         private static void OnEvent(ulong sender, FastBufferReader reader)

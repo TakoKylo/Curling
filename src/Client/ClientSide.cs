@@ -58,7 +58,7 @@ namespace Curling
             SkatingPause.Look();
             HallView.Show(level);
             if (HallView.IsUp) DressPlayers();
-            SheetMap.RepaintStones();
+            SheetMap.Refresh();
         }
 
         /// <summary>The hall is up.</summary>

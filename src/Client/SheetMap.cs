@@ -1,13 +1,16 @@
+using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.UIElements;
+using Object = UnityEngine.Object;
 
 namespace Curling
 {
     /// <summary>
     /// The game's minimap with the four sheets on it instead of the hockey rink, and stones for pucks. In a match the
-    /// sheet it is played on stands out. The players on it are still the game's, and so are its settings.
+    /// sheet it is played on stands out. Its settings are still the game's, but the players are left out. Who has no
+    /// background on it would see the stones float over the ice, so they get none of it.
     /// </summary>
     internal static class SheetMap
     {
@@ -18,12 +21,14 @@ namespace Curling
         private static readonly AccessTools.FieldRef<UIMinimap, VisualElement> Minimap = AccessTools.FieldRefAccess<UIMinimap, VisualElement>("minimap");
         private static readonly AccessTools.FieldRef<UIMinimap, VisualElement> Background = AccessTools.FieldRefAccess<UIMinimap, VisualElement>("background");
         private static readonly AccessTools.FieldRef<UIMinimap, VisualElement> Foreground = AccessTools.FieldRefAccess<UIMinimap, VisualElement>("foreground");
+        private static readonly AccessTools.FieldRef<UIMinimap, VisualElement> Content = AccessTools.FieldRefAccess<UIMinimap, VisualElement>("content");
         private static readonly AccessTools.FieldRef<UIMinimap, KeyedElementList<Puck>> Pucks = AccessTools.FieldRefAccess<UIMinimap, KeyedElementList<Puck>>("puckRows");
 
         private static UIMinimap map;
         private static float nextLook;
         private static VisualElement host, floor;
         private static VisualElement[] replaced;
+        private static Action<MeshGenerationContext> puckPaint;     // the game's, or that of a mod with colours for the puck
 
         /// <summary>What part of the arena the map shows. Competitive Adjustments makes that larger or smaller with the arena, and the hall stays as it is.</summary>
         private static Bounds? theirs;
@@ -34,7 +39,9 @@ namespace Curling
         private static int sheet;
 
         /// <summary>Where it is on the screen, when it is.</summary>
-        public static Rect? OnScreen => host != null && map && map.IsVisible && host.worldBound.width > 0f ? host.worldBound : (Rect?)null;
+        public static Rect? OnScreen => host != null && map && map.IsVisible && HasBackground && host.worldBound.width > 0f ? host.worldBound : (Rect?)null;
+
+        private static bool HasBackground => SettingsManager.MinimapBackgroundOpacity > 0.05f;
 
         public static void Tick()
         {
@@ -81,7 +88,10 @@ namespace Curling
             foreach (var part in replaced)
                 if (part != null) part.style.display = StyleKeyword.Null;
             host = null;
-            RepaintStones();
+            if (!map) return;
+            Content(map).style.visibility = StyleKeyword.Null;
+            ShowPlayers(StyleKeyword.Null);
+            Stones().ForEach(stone => Paint(stone, puckPaint));
         }
 
         private static void Build(VisualElement minimap)
@@ -96,7 +106,37 @@ namespace Curling
             // Under everything that moves.
             host.Insert(0, floor);
             bounds = default;
-            RepaintStones();
+            Refresh();
+        }
+
+        /// <summary>The game puts everybody and everything that is new on its map here.</summary>
+        [HarmonyPatch(typeof(UIMinimap), "Render")]
+        private static class NewOnIt
+        {
+            private static void Postfix(UIMinimap __instance)
+            {
+                if (__instance == map) Refresh();
+            }
+        }
+
+        /// <summary>Stones in the colours of their teams and no players, whatever the game and other mods have put on it since.</summary>
+        public static void Refresh()
+        {
+            if (host == null || !map) return;
+            Content(map).style.visibility = HasBackground ? StyleKeyword.Null : Visibility.Hidden;
+            ShowPlayers(DisplayStyle.None);
+            Stones().ForEach(stone =>
+            {
+                if (stone.generateVisualContent != DrawStone) puckPaint = stone.generateVisualContent;
+                Paint(stone, DrawStone);
+            });
+        }
+
+        /// <summary>And their sticks.</summary>
+        private static void ShowPlayers(StyleEnum<DisplayStyle> how)
+        {
+            Content(map).Query<VisualElement>("Player").ForEach(player => player.style.display = how);
+            Content(map).Query<VisualElement>(null, "minimapStick").ForEach(stick => stick.style.display = how);
         }
 
         // ---- drawing ----
@@ -159,8 +199,13 @@ namespace Curling
 
         // ---- the stones ----
 
-        /// <summary>After it is known whose they are.</summary>
-        public static void RepaintStones() => (map ? Minimap(map) : null)?.Query<VisualElement>(null, "minimapPuck").ForEach(stone => stone.MarkDirtyRepaint());
+        private static UQueryBuilder<VisualElement> Stones() => Content(map).Query<VisualElement>(null, "minimapPuck");
+
+        private static void Paint(VisualElement stone, Action<MeshGenerationContext> how)
+        {
+            stone.generateVisualContent = how;
+            stone.MarkDirtyRepaint();
+        }
 
         private static Puck PuckOf(VisualElement dot)
         {
@@ -171,22 +216,19 @@ namespace Curling
             return null;
         }
 
-        /// <summary>The game draws a black puck.</summary>
-        [HarmonyPatch(typeof(UIMinimap), "DrawPuckDot")]
-        private static class StoneDot
+        private static void DrawStone(MeshGenerationContext context)
         {
-            private static bool Prefix(MeshGenerationContext context)
+            var puck = PuckOf(context.visualElement);
+            if (!puck || !Wire.State.TryGetStone(puck.NetworkObjectId, out var stone))
             {
-                if (!Wire.State.Active) return true;
-                var puck = PuckOf(context.visualElement);
-                if (!puck || !Wire.State.TryGetStone(puck.NetworkObjectId, out var stone)) return true;
-                var rect = context.visualElement.contentRect;
-                float radius = Mathf.Min(rect.width, rect.height) / 2f;
-                if (!(radius > 0f)) return false;
-                UIUtils.FillCircle(context.painter2D, rect.center, radius, Granite);
-                UIUtils.FillCircle(context.painter2D, rect.center, radius * 0.66f, PlayerUtils.GetTeamColor(stone.Team));
-                return false;
+                puckPaint?.Invoke(context);
+                return;
             }
+            var rect = context.visualElement.contentRect;
+            float radius = Mathf.Min(rect.width, rect.height) / 2f;
+            if (!(radius > 0f)) return;
+            UIUtils.FillCircle(context.painter2D, rect.center, radius, Granite);
+            UIUtils.FillCircle(context.painter2D, rect.center, radius * 0.66f, PlayerUtils.GetTeamColor(stone.Team));
         }
     }
 }

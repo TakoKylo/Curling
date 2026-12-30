@@ -93,11 +93,10 @@ namespace Curling
             var color = ColorOf(Turn.Stone.Info.Team);
             painter.strokeColor = color;
             painter.lineWidth = 2f;
-            var way = Forecast.Way;
-            for (int i = way.Count - 1; i > 0; i -= 2)
+            foreach (var (from, to) in Forecast.Dashes())
             {
-                Vector2 a = On(way[i]), b = On(way[i - 1]);
-                if (rect.Contains(a) && rect.Contains(b)) Stroke(painter, a, b);
+                Vector2 high = On(from), low = On(to);
+                if (Cut(rect, ref low, ref high, out _)) Stroke(painter, high, low);
             }
             Vector2 end = On(Forecast.End), swept = On(Forecast.SweptEnd);
             if (Turn.Throw?.Stage != DeliveryStage.InHack && !Forecast.Hits && (swept - end).sqrMagnitude > 9f && Cut(rect, ref end, ref swept, out bool sweptSeen))

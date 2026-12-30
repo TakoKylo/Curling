@@ -60,14 +60,16 @@ namespace Curling
         {
             var state = Wire.State;
             var me = PlayerRegistry.LocalPlayer;
+            var before = Throw;
             ThrowInfo mine = default;
-            IsMine = me && state.TryGetThrow(me.NetworkObjectId, out mine);
+            // That somebody let go and the state that says so are two messages. Either can be the first by a moment.
+            IsMine = me && state.TryGetThrow(me.NetworkObjectId, out mine) && mine.Stone != running;
             Throw = IsMine ? mine : (ThrowInfo?)null;
             if (state.Match)
             {
                 Sheet = state.Sheet;
                 From = state.From;
-                if (!IsMine && state.Throws.Length > 0) Throw = state.Throws[0];
+                if (!IsMine && state.Throws.Length > 0 && state.Throws[0].Stone != running) Throw = state.Throws[0];
                 // Somebody who joins while it runs hasn't heard that it was let go.
                 if (Throw == null && running == 0 && StoneView.All.Where(s => s.Speed > 0.3f).OrderByDescending(s => s.Speed).FirstOrDefault() is StoneView fastest) Follow(fastest);
             }
@@ -75,7 +77,12 @@ namespace Curling
             {
                 int sheet = MySheet();
                 foreach (var t in state.Throws)
-                    if (t.Sheet == sheet && (Throw == null || t.Stage == DeliveryStage.Sliding)) Throw = t;
+                    if (t.Sheet == sheet && t.Stone != running && (Throw == null || t.Stage == DeliveryStage.Sliding)) Throw = t;
+                if (Throw == null && running == 0 && before is ThrowInfo last && last.Stage == DeliveryStage.Sliding && StoneView.Of(last.Stone) is StoneView gone && gone.Speed > 0.3f)
+                {
+                    Follow(gone);
+                    runningIsMine = me && last.Player == me.NetworkObjectId;
+                }
             }
 
             if (Throw is ThrowInfo now)

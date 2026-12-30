@@ -20,6 +20,7 @@ namespace Curling
             Finding();
             Speed();
             Guessing();
+            Tracking();
             Console.WriteLine(failed == 0 ? "all good" : failed + " FAILED");
             return failed;
         }
@@ -195,6 +196,101 @@ namespace Curling
                     if (Math.Abs(ends[0].Z) < Plan.End - 0.5) worst = Math.Max(worst, Math.Abs(ends[0].Z - ends[1].Z));
                 }
             Check("where a stone stops, in steps four times as large", worst < 0.12, $"{worst * 100:F1} cm off at most");
+        }
+
+        /// <summary>
+        /// The same worked out from no more than the game sends its players: places in steps of 1.5 mm, and a speed
+        /// only when it has changed by 5 cm/s.
+        /// </summary>
+        private static void Tracking()
+        {
+            double worst = 0, sum = 0, rough = 0, hand = 0;
+            int tries = 0;
+            foreach (double speed in new[] { 4.9, 5.76, 7.5 })
+                foreach (double swept in new[] { 0.0, 0.7 })
+                    foreach (int handle in new[] { 1, -1 })
+                    {
+                        var ice = new Ice();
+                        var stone = Throw(ice, speed, handle, 1.3 * handle, swept);
+                        var seen = new List<(double Time, Motion At)>();
+                        var sent = new Motion { X = 99 };
+                        for (int i = 0; ice.AnyMoving && Math.Abs(stone.Z) < Plan.End - 1; i++)
+                        {
+                            ice.Step(Dt);
+                            Send(ref sent, stone);
+                            seen.Add((i * Dt, sent));
+                            if (seen.Count > 64) seen.RemoveAt(0);
+                            if (i < 40 || i % 7 != 0) continue;
+                            var (x, z) = Stops(new Motion { X = stone.X, Z = stone.Z, SpeedX = stone.SpeedX, SpeedZ = stone.SpeedZ, Spin = stone.Spin });
+                            double Off(Motion from)
+                            {
+                                var (atX, atZ) = Stops(from);
+                                return Math.Sqrt((atX - x) * (atX - x) + (atZ - z) * (atZ - z));
+                            }
+                            double off = Off(Track.Now(seen, 0.3, swept));
+                            worst = Math.Max(worst, off);
+                            sum += off;
+                            tries++;
+                            hand = Math.Max(hand, Off(Track.Now(seen, 0.12, swept)));
+                            rough = Math.Max(rough, Off(sent));
+                        }
+                    }
+            Check("where a stone stops, from what the game sends", worst < 0.25 && hand < 0.6, $"{sum / tries * 100:F1} cm off on average and {worst * 100:F0} at most; in hand {hand * 100:F0}, by the speed the game says {rough * 100:F0}");
+
+            // Let go: until then it is seen a step of the physics behind.
+            double first = 0;
+            foreach (double speed in new[] { 4.9, 5.76, 7.5 })
+            {
+                var ice = new Ice();
+                var stone = Throw(ice, speed, 1, -1.3, 0);
+                var seen = new List<(double Time, Motion At)>();
+                var sent = new Motion { X = 99 };
+                for (int i = 0; i < 80; i++)
+                {
+                    ice.Step(Dt);
+                    var shown = new Disc { X = stone.X, Z = stone.Z, SpeedX = stone.SpeedX, SpeedZ = stone.SpeedZ, Spin = stone.Spin };
+                    if (i < 40) (shown.X, shown.Z) = (stone.X - stone.SpeedX * Dt, stone.Z - stone.SpeedZ * Dt);
+                    Send(ref sent, shown);
+                    seen.Add((i * Dt, sent));
+                    if (i < 40) continue;
+                    var (_, z) = Stops(new Motion { X = stone.X, Z = stone.Z, SpeedX = stone.SpeedX, SpeedZ = stone.SpeedZ, Spin = stone.Spin });
+                    first = Math.Max(first, Math.Abs(Stops(Track.Now(seen, 0.3, 0)).Z - z));
+                }
+            }
+            Check("and right after it was let go", first < 0.8, $"{first * 100:F0} cm off at most");
+
+            // One that is knocked away stops where it stops from the first moment on, and not where it was going before.
+            var after = new List<(double Time, Motion At)>();
+            var goes = new Motion { X = Plan.Centre(1), SpeedZ = -4, Spin = 1 };
+            for (int i = 0; i < 40; i++) { after.Add((i * Dt, goes)); goes.Z += goes.SpeedZ * Dt; }
+            goes.SpeedZ = -1;
+            for (int i = 40; i < 46; i++) { goes.Z += goes.SpeedZ * Dt; after.Add((i * Dt, goes)); }
+            double left = -Track.Now(after, 0.3, 0).SpeedZ;
+            Check("and one that has just hit another", Math.Abs(left - 1) < 0.1, $"goes on with {left:F2} of 1 m/s");
+        }
+
+        private static void Send(ref Motion sent, Disc stone)
+        {
+            double Round(double value, double range) => Math.Round((value + range) / (2 * range) * 65535) / 65535 * 2 * range - range;
+            void One(ref double last, double value, double range, double least)
+            {
+                value = Round(value, range);
+                if (Math.Abs(value - last) > least) last = value;
+            }
+            One(ref sent.X, stone.X, 25, 0.002);
+            One(ref sent.Z, stone.Z, 50, 0.002);
+            One(ref sent.SpeedX, stone.SpeedX, 100, 0.05);
+            One(ref sent.SpeedZ, stone.SpeedZ, 100, 0.05);
+            One(ref sent.Spin, stone.Spin, 100, 0.1);
+        }
+
+        private static (double X, double Z) Stops(Motion from)
+        {
+            var ice = new Ice();
+            var disc = from.ToDisc();
+            ice.Discs.Add(disc);
+            for (int i = 0; i < 1500 && disc.IsMoving && Math.Abs(disc.Z) < Plan.End - 0.5; i++) ice.Step(0.04);
+            return (disc.X, disc.Z);
         }
     }
 }
