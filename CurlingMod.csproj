@@ -8,7 +8,7 @@
     <RootNamespace>Curling</RootNamespace>
     <LangVersion>latest</LangVersion>
     <!-- Raise it with every version that goes out: when two copies are on, the newest one runs (OneCopy.cs). -->
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
     <!-- Otherwise the DLL that goes out has the folders of the PC it was built on in it. -->
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>

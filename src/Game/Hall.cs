@@ -11,7 +11,8 @@ namespace Curling
     ///
     /// The hall is no part of the level, but the places where players start, the seats of the spectators and the
     /// Christmas lights are. Competitive Adjustments can make the arena larger or smaller, and all of them with it.
-    /// The hall doesn't grow, so for as long as it stands the level keeps its own size.
+    /// The hall doesn't grow, so for as long as it stands the level keeps its own size. After that it gets back the one
+    /// that was last asked for: that mod only sees to it again when somebody spawns.
     /// </summary>
     internal static class Hall
     {
@@ -19,10 +20,19 @@ namespace Curling
 
         private static readonly HashSet<object> users = new HashSet<object>();
         private static readonly List<Collider> hidden = new List<Collider>();
-        private static readonly List<Cloth> still = new List<Cloth>();
+        private static readonly Dictionary<Cloth, Vector3> still = new Dictionary<Cloth, Vector3>();     // and how large it was
         private static GameObject root;
         private static Level level;
         private static float nextLook;
+
+        /// <summary>How others want the level, if not as it is.</summary>
+        private static (Vector3 Scale, Vector3 Position)? theirs;
+
+        /// <summary>
+        /// A level that others have resized is held a millimetre too high. When they are done with that they put it
+        /// where it belongs, and this way that is a change as well.
+        /// </summary>
+        private static readonly Vector3 Mark = new Vector3(0f, 0.001f, 0f);
 
         public static bool Use(object user, Level now)
         {
@@ -31,6 +41,7 @@ namespace Curling
             if (root) return true;
             hidden.Clear();     // of a level that is gone
             still.Clear();
+            theirs = null;
             level = now;
             Build();
             if (!root) return false;
@@ -47,9 +58,23 @@ namespace Curling
             Runner.LateTicked -= Keep;
             foreach (var collider in hidden) if (collider) collider.enabled = true;
             hidden.Clear();
-            foreach (var net in still)
+            if (level && theirs is { } wanted)
+            {
+                level.transform.localPosition = wanted.Position;
+                level.transform.localScale = wanted.Scale;
+                Physics.SyncTransforms();
+            }
+            theirs = null;
+            foreach (var (net, size) in still)
             {
                 if (!net) continue;
+                // A net only takes on another size with its mesh.
+                if (net.transform.lossyScale != size && net.TryGetComponent<SkinnedMeshRenderer>(out var skin))
+                {
+                    var mesh = skin.sharedMesh;
+                    skin.sharedMesh = null;
+                    skin.sharedMesh = mesh;
+                }
                 net.enabled = true;
                 net.ClearTransformMotion();
             }
@@ -61,7 +86,6 @@ namespace Curling
                 Object.Destroy(root);
             }
             root = null;
-            // Whoever wants the arena in another size sees to it again once players have spawned.
             level = null;
         }
 
@@ -72,14 +96,16 @@ namespace Curling
         {
             if (!level) return;
             var its = level.transform;
-            bool moved = its.localScale != Vector3.one || its.localPosition != Vector3.zero;
+            var held = theirs == null ? Vector3.zero : Mark;
+            bool moved = its.localScale != Vector3.one || its.localPosition != held;
             if (moved || Time.unscaledTime >= nextLook)
             {
                 nextLook = Time.unscaledTime + LookEvery;
                 ClearAway();
             }
             if (!moved) return;
-            its.localPosition = Vector3.zero;
+            theirs = its.localScale == Vector3.one && its.localPosition == Vector3.zero ? null : ((Vector3, Vector3)?)(its.localScale, its.localPosition);
+            its.localPosition = theirs == null ? Vector3.zero : Mark;
             its.localScale = Vector3.one;
             Physics.SyncTransforms();
         }
@@ -97,7 +123,7 @@ namespace Curling
             {
                 if (!net.enabled) continue;
                 net.enabled = false;
-                if (!still.Contains(net)) still.Add(net);
+                still[net] = net.transform.lossyScale;
             }
         }
 
