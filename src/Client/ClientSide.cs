@@ -29,6 +29,7 @@ namespace Curling
             HallView.Raised += Dress;
             Runner.Ticked += Tick;
             Runner.LateTicked += LateTick;
+            HockeyPlaces.Start();
             OtherScenery.Start(Plugin.Patches);
             level = Object.FindAnyObjectByType<Level>();
         }
@@ -43,6 +44,7 @@ namespace Curling
             HallView.Raised -= Dress;
             Undress();
             level = null;
+            HockeyPlaces.Stop();
             OtherScenery.Stop();
         }
 
@@ -76,6 +78,8 @@ namespace Curling
 
         private static void Undress()
         {
+            // Another mode may have its own places by now, if curling wasn't on.
+            if (on) HockeyPlaces.BringBack();
             on = false;
             Hud.Remove();
             SheetMap.Restore();

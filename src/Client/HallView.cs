@@ -22,8 +22,12 @@ namespace Curling
             "Speaker Red Inner", "Speaker Red Outer", "Speaker Blue Inner", "Speaker Blue Outer",
         }.Concat(Enumerable.Range(1, 10).Select(i => $"Spectator Booth {i}/spectator_booth")).ToArray();
 
-        /// <summary>Lamps that Competitive Adjustments hangs up in an arena it has resized, for the light it lost.</summary>
-        private const string OtherLamps = "CompAdjustRevivedArenaLights";
+        /// <summary>
+        /// What Competitive Adjustments adds to an arena it has resized: lamps for the light it lost, and an object that
+        /// draws the larger goals and glass itself, whether we have hidden the game's or not. Those must stay active: it
+        /// leaves out what isn't when it resizes something, and they would have the wrong size in hockey after.
+        /// </summary>
+        private static readonly string[] Others = { "CompAdjustRevivedArenaLights", "CompAdjustProxyDrawer" };
         private const float LookEvery = 1f;
 
         private static readonly List<Renderer> hidden = new List<Renderer>();
@@ -80,6 +84,7 @@ namespace Curling
             things = hall.transform.Find("Things");
             places = hall.transform.Find("Places");
             HideArena(true);
+            PutAwayOthers();
             SetDetail();
             FindClocks();
             nextLook = Time.unscaledTime + LookEvery;
@@ -102,11 +107,19 @@ namespace Curling
             if (Time.unscaledTime < nextLook) return;
             nextLook = Time.unscaledTime + LookEvery;
             HideArena(false);
+            PutAwayOthers();
             SetDetail();
-            var lamps = GameObject.Find(OtherLamps);
-            if (!lamps) return;
-            lamps.SetActive(false);
-            putAway.Add(lamps);
+        }
+
+        private static void PutAwayOthers()
+        {
+            foreach (string name in Others)
+            {
+                var other = GameObject.Find(name);
+                if (!other) continue;
+                other.SetActive(false);
+                putAway.Add(other);
+            }
         }
 
         /// <summary>
@@ -169,14 +182,6 @@ namespace Curling
                 foreach (var renderer in part.GetComponentsInChildren<Renderer>(first))
                 {
                     if (renderer.forceRenderingOff) continue;
-                    // What the game has joined into one mesh stays as large as it is when Competitive Adjustments resizes
-                    // the arena. So that mod draws it itself, hidden or not, unless its object is off.
-                    if (renderer.isPartOfStaticBatch && renderer.gameObject.activeSelf)
-                    {
-                        renderer.gameObject.SetActive(false);
-                        putAway.Add(renderer.gameObject);
-                        continue;
-                    }
                     renderer.forceRenderingOff = true;
                     hidden.Add(renderer);
                 }
